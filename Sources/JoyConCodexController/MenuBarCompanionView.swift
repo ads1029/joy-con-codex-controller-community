@@ -17,6 +17,19 @@ struct MenuBarCompanionView: View {
                 Button(target.displayName) { model.selectTarget(target) }
             }
             Button("ZL 连按三次 · 切换目标") { model.toggleTarget() }
+                .disabled(DesktopTargetRotation.next(after: model.selectedTarget,
+                    among: model.switchableTargets) == nil)
+            Menu("ZL 三连切换范围") {
+                ForEach(DesktopTarget.allCases) { target in
+                    if model.installedTargets.contains(target) {
+                        Toggle(switchLabel(for: target), isOn: Binding(
+                            get: { model.isSwitchable(target) },
+                            set: { model.setSwitchable(target, $0) }))
+                    } else {
+                        Text("\(target.displayName)（未安装）")
+                    }
+                }
+            }
             Button("聚焦当前目标") { model.focusTarget() }.disabled(model.activationInProgress)
             Divider()
             Label(
@@ -80,7 +93,15 @@ struct MenuBarCompanionView: View {
         }
         .onAppear {
             model.refreshAccessibilityPermission()
+            model.refreshInstalledTargets()
         }
+    }
+
+    private func switchLabel(for target: DesktopTarget) -> String {
+        guard let name = model.installedAppName(for: target), name != target.displayName else {
+            return target.displayName
+        }
+        return "\(target.displayName)（\(name).app）"
     }
 
     private var outputSystemImage: String {

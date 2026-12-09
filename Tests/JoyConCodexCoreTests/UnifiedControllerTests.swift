@@ -896,7 +896,7 @@ struct UnifiedControllerTests {
     }
 }
 
-private final class UnifiedRecorder: HeldShortcutRecovering, DesktopUIActionEmitting {
+final class UnifiedRecorder: HeldShortcutRecovering, DesktopUIActionEmitting {
     var keys: [(Shortcut, ShortcutEmissionPhase)] = []
     var scrolls: [ScrollCommand] = []
     var failRelease = false
