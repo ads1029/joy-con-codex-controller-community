@@ -5,6 +5,8 @@ public enum UnifiedSessionResult: Equatable, Sendable {
     case targetChanged(DesktopTarget, generation: UInt64)
     case desktopAction(DesktopUIAction, disposition: MappingDisposition)
     case suppressed
+    /// ZL triple tap recognized, but no other checked, installed client exists.
+    case noSwitchTarget
     case failed(String)
 }
 
@@ -16,6 +18,8 @@ public struct UnifiedControllerSession: Sendable {
     public private(set) var isReady = true
     public private(set) var heldInputs = Set<ControllerInput>()
     public private(set) var awaitingNeutral = false
+    /// Targets the ZL triple tap may cycle through (installed and checked).
+    public var switchableTargets: [DesktopTarget] = DesktopTarget.allCases
     public var isFunctionLayerActive: Bool { engine.isFunctionLayerActive }
     public var hasDeferredOutput: Bool {
         !pendingTaps.isEmpty || !repeats.isEmpty || longPresses.values.contains { !$0.fired }
@@ -95,7 +99,10 @@ public struct UnifiedControllerSession: Sendable {
         }
         if switchTaps.process(event, freshPress: freshPress,
             otherControlsHeld: heldInputs.contains(where: { $0 != .leftTrigger })) {
-            return selectTarget(target.other, testMode: testMode, emitter: emitter)
+            guard let next = DesktopTargetRotation.next(after: target, among: switchableTargets) else {
+                return .noSwitchTarget
+            }
+            return selectTarget(next, testMode: testMode, emitter: emitter)
         }
         // The old chord is disabled. Consume its release even if ZL is released
         // first, so it cannot leak into ordinary Capture single/double recognition.

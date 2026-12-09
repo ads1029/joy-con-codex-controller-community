@@ -760,6 +760,16 @@ struct SettingsView: View {
                     Text(orientation.displayName).tag(orientation)
                 }
             }
+            Section("ZL 连按三次可切换的客户端") {
+                ForEach(DesktopTarget.allCases) { target in
+                    let installed = model.installedTargets.contains(target)
+                    Toggle(installed ? target.displayName : "\(target.displayName)（未安装）", isOn: Binding(
+                        get: { installed && model.isSwitchable(target) },
+                        set: { model.setSwitchable(target, $0) }))
+                    .disabled(!installed)
+                }
+            }
+            .onAppear { model.refreshInstalledTargets() }
             LabeledContent("Profile", value: model.profile.name)
             LabeledContent(
                 "Accessibility",

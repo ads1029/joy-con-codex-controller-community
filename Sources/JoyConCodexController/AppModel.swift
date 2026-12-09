@@ -15,6 +15,10 @@ final class AppModel: ObservableObject {
     @Published private(set) var accessibilityTrusted = false
     @Published private(set) var selectedTarget: DesktopTarget = .codex
     @Published private(set) var activationInProgress = false
+    /// Supported desktop clients found on this Mac (by bundle identifier).
+    @Published private(set) var installedTargets: Set<DesktopTarget> = []
+    /// Clients the user unchecked; the ZL triple tap skips them.
+    @Published private(set) var excludedTargets: Set<DesktopTarget> = []
     @Published private(set) var desktopLayoutMessage = "尚未记录桌面布局"
     @Published private(set) var restoringDesktopLayout = false
     @Published private(set) var desktopLayoutCandidates: [DesktopLayoutCandidate] = []
@@ -56,6 +60,7 @@ final class AppModel: ObservableObject {
     private static let testModeKey = "JoyConCodexController.testMode"
     private static let focusTargetOnStickMoveKey = "JoyConCodexController.focusTargetOnStickMove"
     private static let leftJoyConOrientationKey = "JoyConCodexController.leftJoyConOrientation"
+    private static let excludedSwitchTargetsKey = "JoyConCodexController.excludedSwitchTargets"
     private static let requestAccessibilityLaunchArgument = "--request-accessibility"
 
     private let adapter: GameControllerAdapter
@@ -79,13 +84,21 @@ final class AppModel: ObservableObject {
         self.adapter = GameControllerAdapter()
         self.emitter = CoreGraphicsShortcutEmitter()
         self.desktopLayout = DesktopLayoutController(defaults: userDefaults)
+        let installed = Self.detectInstalledTargets()
+        let excluded = DesktopTargetRotation.decode(
+            userDefaults?.stringArray(forKey: Self.excludedSwitchTargetsKey))
+        let switchable = DesktopTargetRotation.switchable(installed: installed, excluded: excluded)
+        self.installedTargets = installed
+        self.excludedTargets = excluded
 
         do {
             let support = try FileManager.default.url(for: .applicationSupportDirectory,
                 in: .userDomainMask, appropriateFor: nil, create: false)
             let unified = UnifiedProfileStore(applicationSupport: support)
             self.unifiedStore = unified
-            let target = userDefaults?.string(forKey: "selectedTarget").flatMap(DesktopTarget.init(rawValue:)) ?? .codex
+            var target = userDefaults?.string(forKey: "selectedTarget").flatMap(DesktopTarget.init(rawValue:)) ?? .codex
+            // Start on a checked, installed client rather than an excluded one.
+            if !switchable.contains(target), let first = switchable.first { target = first }
             self.selectedTarget = target
             self.session = UnifiedControllerSession(target: target)
             self.emitter.target = target
@@ -100,6 +113,7 @@ final class AppModel: ObservableObject {
             self.profile = .starter
             self.statusMessage = "Using defaults in memory: \(error.localizedDescription)"
         }
+        session.switchableTargets = switchable
 
         if userDefaults?.object(forKey: Self.testModeKey) == nil {
             self.testMode = true
@@ -302,7 +316,44 @@ final class AppModel: ObservableObject {
         consume(session.selectTarget(target, testMode: testMode, emitter: emitter))
     }
 
-    func toggleTarget() { selectTarget(selectedTarget.other) }
+    func toggleTarget() {
+        guard let next = DesktopTargetRotation.next(after: selectedTarget, among: switchableTargets) else {
+            feedbackMessage = "没有其他已勾选且已安装的客户端可切换。"
+            return
+        }
+        selectTarget(next)
+    }
+
+    var switchableTargets: [DesktopTarget] {
+        DesktopTargetRotation.switchable(installed: installedTargets, excluded: excludedTargets)
+    }
+
+    func isSwitchable(_ target: DesktopTarget) -> Bool { !excludedTargets.contains(target) }
+
+    func setSwitchable(_ target: DesktopTarget, _ enabled: Bool) {
+        if enabled { excludedTargets.remove(target) } else { excludedTargets.insert(target) }
+        userDefaults?.set(DesktopTargetRotation.encode(excludedTargets), forKey: Self.excludedSwitchTargetsKey)
+        session.switchableTargets = switchableTargets
+    }
+
+    func refreshInstalledTargets() {
+        let installed = Self.detectInstalledTargets()
+        guard installed != installedTargets else { return }
+        installedTargets = installed
+        session.switchableTargets = switchableTargets
+    }
+
+    /// The installed app's file name, e.g. "ChatGPT" for com.openai.codex.
+    func installedAppName(for target: DesktopTarget) -> String? {
+        NSWorkspace.shared.urlForApplication(withBundleIdentifier: target.bundleIdentifier)
+            .map { $0.deletingPathExtension().lastPathComponent }
+    }
+
+    private static func detectInstalledTargets() -> Set<DesktopTarget> {
+        Set(DesktopTarget.allCases.filter {
+            NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0.bundleIdentifier) != nil
+        })
+    }
 
     func focusTarget() {
         guard !restoringDesktopLayout else { return }
@@ -496,6 +547,8 @@ final class AppModel: ObservableObject {
             let failure = "Output blocked: \(message)"
             mappingFailureMessage = failure
             feedbackMessage = failure
+        case .noSwitchTarget:
+            feedbackMessage = "没有其他已勾选且已安装的客户端可切换。"
         case .suppressed:
             if session.awaitingNeutral { feedbackMessage = "Release all controls before continuing with \(selectedTarget.displayName)." }
             else if !session.isReady {
